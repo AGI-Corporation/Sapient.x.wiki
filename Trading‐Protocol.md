@@ -1,354 +1,341 @@
-# Trading Protocol & x402 Wallet Integration
+# Trading Protocol - x402 Integration
 
-## 💰 Overview
+## Overview
 
-The Trading Protocol layer enables autonomous agent-to-agent transactions using the x402 protocol. Each parcel agent is equipped with a sovereign wallet, enabling real-time trades, contract signing, and stablecoin payments without human intervention.
+The Trading Protocol enables autonomous agent-to-agent commerce through the x402 protocol, providing decentralized wallet management and smart contract capabilities for each parcel agent.
 
-## 💼 Wallet Architecture
+## x402 Protocol Architecture
 
-### x402 Wallet Setup
+### Wallet Management
 
 ```python
-from x402 import X402Client, Wallet
-from decimal import Decimal
+from x402 import Wallet, Transaction
 
-class ParcelWallet:
-    def __init__(self, private_key: str):
-        self.client = X402Client(
-            gateway=os.getenv("X402_GATEWAY"),
-            private_key=private_key
-        )
-        self.wallet = Wallet(private_key)
+class X402Wallet:
+    def __init__(self, parcel_id: str):
+        self.parcel_id = parcel_id
+        self.private_key = self._generate_key()
+        self.wallet = Wallet(self.private_key)
         self.address = self.wallet.address
         
-    async def get_balance(self, token: str = "USDC") -> Decimal:
-        return await self.client.get_balance(self.address, token)
-        
-    async def send(self, to: str, amount: Decimal, token: str = "USDC"):
-        tx = await self.client.transfer(
+    def get_balance(self, token: str = "USDC") -> float:
+        return self.wallet.get_balance(token)
+    
+    def send_transaction(self, to_address: str, amount: float, token: str):
+        tx = Transaction(
             from_address=self.address,
-            to_address=to,
+            to_address=to_address,
             amount=amount,
             token=token
         )
-        return await tx.wait()
-        
-    def sign(self, data: dict) -> str:
-        return self.wallet.sign_message(json.dumps(data))
+        return self.wallet.sign_and_send(tx)
 ```
 
-### Multi-Token Support
+## Smart Contract Integration
 
-```python
-SUPPORTED_TOKENS = {
-    "USDC": {
-        "contract": "0xA0b86a33E6441...",
-        "decimals": 6,
-        "network": "ethereum"
-    },
-    "USDT": {
-        "contract": "0xdAC17F958D2...",
-        "decimals": 6,
-        "network": "ethereum"
-    },
-    "DAI": {
-        "contract": "0x6B175474E890...",
-        "decimals": 18,
-        "network": "ethereum"
+### Contract Templates
+
+#### 1. Resource Exchange Contract
+
+```solidity
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.0;
+
+contract ResourceExchange {
+    struct Trade {
+        address parcelA;
+        address parcelB;
+        string resourceType;
+        uint256 amount;
+        uint256 price;
+        bool completed;
+    }
+    
+    mapping(bytes32 => Trade) public trades;
+    
+    function createTrade(
+        address _parcelB,
+        string memory _resourceType,
+        uint256 _amount,
+        uint256 _price
+    ) public returns (bytes32) {
+        bytes32 tradeId = keccak256(
+            abi.encodePacked(msg.sender, _parcelB, block.timestamp)
+        );
+        
+        trades[tradeId] = Trade({
+            parcelA: msg.sender,
+            parcelB: _parcelB,
+            resourceType: _resourceType,
+            amount: _amount,
+            price: _price,
+            completed: false
+        });
+        
+        return tradeId;
+    }
+    
+    function completeTrade(bytes32 _tradeId) public payable {
+        Trade storage trade = trades[_tradeId];
+        require(msg.sender == trade.parcelB, "Not authorized");
+        require(msg.value >= trade.price, "Insufficient payment");
+        require(!trade.completed, "Trade already completed");
+        
+        payable(trade.parcelA).transfer(trade.price);
+        trade.completed = true;
     }
 }
 ```
 
-## 🤝 Trade Execution
-
-### Trade Flow
-
-```
-[Agent A] --> Request Trade --> [Agent B]
-     |                              |
-     |<-- Send Quote <-------------|  
-     |                              |
-     |--> Accept/Reject Quote ----->|
-     |                              |
-     |--> Lock Escrow --------------|
-     |         |                    |
-     |    [x402 Protocol]          |
-     |         |                    |
-     |<-- Release Funds -----------|
-     |                              |
-[Complete Trade]            [Complete Trade]
-```
-
-### Trade Implementation
-
-```python
-class TradeExecutor:
-    def __init__(self, wallet: ParcelWallet):
-        self.wallet = wallet
-        self.x402 = X402Client(gateway=os.getenv("X402_GATEWAY"))
-        
-    async def initiate_trade(
-        self,
-        buyer: str,
-        seller: str,
-        resource: str,
-        amount: float,
-        price: Decimal
-    ) -> TradeReceipt:
-        # Create trade proposal
-        trade = Trade(
-            buyer=buyer,
-            seller=seller,
-            resource=resource,
-            amount=amount,
-            price=price,
-            expiry=datetime.now() + timedelta(minutes=5)
-        )
-        
-        # Lock funds in escrow
-        escrow_tx = await self.x402.lock_escrow(
-            from_addr=buyer,
-            amount=price,
-            trade_id=trade.id
-        )
-        
-        # Notify seller
-        await self.notify_seller(seller, trade)
-        
-        # Wait for confirmation
-        confirmed = await self.wait_confirmation(trade.id)
-        
-        if confirmed:
-            # Release funds
-            release_tx = await self.x402.release_escrow(trade.id)
-            return TradeReceipt(trade=trade, tx=release_tx)
-        else:
-            # Return funds
-            await self.x402.refund_escrow(trade.id)
-            raise TradeFailedException(trade.id)
-```
-
-## 📄 Smart Contracts
-
-### Parcel Service Agreement
+#### 2. Service Agreement Contract
 
 ```solidity
-// SPDX-License-Identifier: MIT
-pragma solidity ^0.8.19;
-
-import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-
-contract ParcelServiceAgreement {
+contract ServiceAgreement {
     struct Agreement {
-        address parcelA;
-        address parcelB;
+        address provider;
+        address client;
         string serviceType;
-        uint256 amount;
+        uint256 duration;
+        uint256 payment;
         uint256 startTime;
-        uint256 endTime;
-        bool parcelASigned;
-        bool parcelBSigned;
         bool active;
     }
     
     mapping(bytes32 => Agreement) public agreements;
-    IERC20 public usdc;
-    
-    event AgreementCreated(bytes32 indexed agreementId);
-    event AgreementSigned(bytes32 indexed agreementId, address signer);
-    event AgreementExecuted(bytes32 indexed agreementId);
-    
-    constructor(address _usdc) {
-        usdc = IERC20(_usdc);
-    }
     
     function createAgreement(
-        address _parcelB,
+        address _client,
         string memory _serviceType,
-        uint256 _amount,
-        uint256 _duration
-    ) external returns (bytes32) {
+        uint256 _duration,
+        uint256 _payment
+    ) public returns (bytes32) {
         bytes32 agreementId = keccak256(
-            abi.encodePacked(
-                msg.sender, _parcelB, block.timestamp
-            )
+            abi.encodePacked(msg.sender, _client, block.timestamp)
         );
         
         agreements[agreementId] = Agreement({
-            parcelA: msg.sender,
-            parcelB: _parcelB,
+            provider: msg.sender,
+            client: _client,
             serviceType: _serviceType,
-            amount: _amount,
+            duration: _duration,
+            payment: _payment,
             startTime: block.timestamp,
-            endTime: block.timestamp + _duration,
-            parcelASigned: true,
-            parcelBSigned: false,
-            active: false
+            active: true
         });
         
-        emit AgreementCreated(agreementId);
         return agreementId;
-    }
-    
-    function signAgreement(bytes32 _agreementId) external {
-        Agreement storage agreement = agreements[_agreementId];
-        require(msg.sender == agreement.parcelB, "Not authorized");
-        
-        agreement.parcelBSigned = true;
-        agreement.active = true;
-        
-        // Transfer funds to contract
-        usdc.transferFrom(
-            agreement.parcelA, 
-            address(this), 
-            agreement.amount
-        );
-        
-        emit AgreementSigned(_agreementId, msg.sender);
-    }
-    
-    function executeAgreement(bytes32 _agreementId) external {
-        Agreement storage agreement = agreements[_agreementId];
-        require(agreement.active, "Agreement not active");
-        require(block.timestamp >= agreement.endTime, "Not yet complete");
-        
-        usdc.transfer(agreement.parcelB, agreement.amount);
-        agreement.active = false;
-        
-        emit AgreementExecuted(_agreementId);
     }
 }
 ```
 
-## 📊 Stablecoin Integration
+## Stablecoin Integration
 
-### USDC Payment Flow
+### USDC/USDT Support
 
 ```python
 class StablecoinManager:
-    def __init__(self):
-        self.w3 = Web3(Web3.HTTPProvider(os.getenv("ETH_RPC_URL")))
-        self.usdc = self.w3.eth.contract(
-            address=os.getenv("USDC_CONTRACT_ADDRESS"),
-            abi=USDC_ABI
-        )
+    USDC_ADDRESS = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+    USDT_ADDRESS = "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+    
+    def __init__(self, wallet: X402Wallet):
+        self.wallet = wallet
+        self.usdc = self._init_token_contract(self.USDC_ADDRESS)
+        self.usdt = self._init_token_contract(self.USDT_ADDRESS)
+    
+    def transfer_usdc(self, to_address: str, amount: float):
+        amount_wei = int(amount * 10**6)  # USDC has 6 decimals
+        return self.usdc.transfer(to_address, amount_wei)
+    
+    def approve_spending(self, spender: str, amount: float, token: str = "USDC"):
+        contract = self.usdc if token == "USDC" else self.usdt
+        amount_wei = int(amount * 10**6)
+        return contract.approve(spender, amount_wei)
+```
+
+## Trading Workflows
+
+### Autonomous Trading Agent
+
+```python
+class TradingAgent:
+    def __init__(self, parcel_agent: ParcelAgent):
+        self.agent = parcel_agent
+        self.wallet = parcel_agent.wallet
+        self.market = MarketAnalyzer()
         
-    async def approve_spending(
-        self, 
-        spender: str, 
-        amount: int,
-        from_wallet: ParcelWallet
-    ):
-        """Approve contract to spend USDC on behalf of agent"""
-        tx = self.usdc.functions.approve(
-            spender, amount
-        ).build_transaction({
-            'from': from_wallet.address,
-            'nonce': self.w3.eth.get_transaction_count(from_wallet.address),
-            'gas': 100000,
-            'gasPrice': self.w3.eth.gas_price
+    async def execute_trade(self, resource: str, amount: float):
+        # Analyze market conditions
+        market_data = await self.market.get_price(resource)
+        
+        # Use AI to determine optimal trade
+        decision = await self.agent.sentient.make_decision({
+            "action": "trade",
+            "resource": resource,
+            "amount": amount,
+            "market_price": market_data["price"],
+            "my_inventory": self.agent.state.resources
         })
         
-        signed = from_wallet.wallet.sign_transaction(tx)
-        return self.w3.eth.send_raw_transaction(signed.rawTransaction)
+        if decision["should_trade"]:
+            # Execute the trade
+            trade = await self._create_trade_contract(
+                resource=resource,
+                amount=amount,
+                price=decision["offer_price"]
+            )
+            return trade
         
-    async def get_price_in_usdc(self, resource: str, amount: float) -> Decimal:
-        """Get current USDC price for resource"""
-        # Integrate with price oracle
-        price = await self.oracle.get_price(resource)
-        return Decimal(str(price * amount))
+        return None
+    
+    async def negotiate_price(self, counterparty: str, resource: str, base_price: float):
+        # AI-powered negotiation
+        negotiations = []
+        current_offer = base_price
+        
+        for round in range(5):  # Max 5 negotiation rounds
+            response = await self.agent.sentient.negotiate({
+                "counterparty": counterparty,
+                "resource": resource,
+                "current_offer": current_offer,
+                "history": negotiations
+            })
+            
+            if response["accept"]:
+                return current_offer
+            
+            current_offer = response["counter_offer"]
+            negotiations.append(response)
+        
+        return None
 ```
 
-## 📡 Market Data
+## API Gateway Integration
 
-### Agent Market Integration
+### x402 REST API
 
 ```python
-class ParcelMarket:
-    def __init__(self):
-        self.price_feeds = {}
-        self.order_book = {}
-        
-    async def get_market_price(self, resource: str) -> float:
-        """Get current market price for a resource type"""
-        if resource in self.price_feeds:
-            return self.price_feeds[resource]
-        raise ResourceNotFoundError(resource)
-        
-    async def post_offer(
-        self,
-        agent_id: str,
-        resource: str,
-        amount: float,
-        price_per_unit: Decimal,
-        expiry_seconds: int = 300
-    ):
-        offer = MarketOffer(
-            agent_id=agent_id,
-            resource=resource,
-            amount=amount,
-            price_per_unit=price_per_unit,
-            created_at=datetime.now(),
-            expires_at=datetime.now() + timedelta(seconds=expiry_seconds)
+class X402Gateway:
+    BASE_URL = "https://x402.org/api/v1"
+    
+    def __init__(self, api_key: str):
+        self.api_key = api_key
+        self.session = requests.Session()
+        self.session.headers.update({"Authorization": f"Bearer {api_key}"})
+    
+    def get_wallet_info(self, address: str):
+        response = self.session.get(f"{self.BASE_URL}/wallet/{address}")
+        return response.json()
+    
+    def get_transaction_history(self, address: str, limit: int = 100):
+        response = self.session.get(
+            f"{self.BASE_URL}/transactions/{address}",
+            params={"limit": limit}
         )
-        self.order_book[offer.id] = offer
-        await self.broadcast_offer(offer)
-        return offer.id
-        
-    async def match_offers(self):
-        """Automatically match buyers and sellers"""
-        while True:
-            for resource in self.order_book:
-                buyers = self.get_buy_orders(resource)
-                sellers = self.get_sell_orders(resource)
-                await self.execute_matches(buyers, sellers)
-            await asyncio.sleep(1)
+        return response.json()
+    
+    def broadcast_transaction(self, signed_tx: str):
+        response = self.session.post(
+            f"{self.BASE_URL}/broadcast",
+            json={"transaction": signed_tx}
+        )
+        return response.json()
 ```
 
-## 🔐 Security
+## Security Best Practices
 
-### Transaction Signing
+### 1. Private Key Management
+- Never expose private keys in logs or responses
+- Use hardware security modules (HSM) for production
+- Implement key rotation policies
+- Encrypt keys at rest
+
+### 2. Transaction Validation
+```python
+def validate_transaction(tx: Transaction) -> bool:
+    # Check balance
+    if tx.amount > get_balance(tx.from_address):
+        return False
+    
+    # Verify signature
+    if not verify_signature(tx):
+        return False
+    
+    # Check gas limits
+    if tx.gas > MAX_GAS_LIMIT:
+        return False
+    
+    # Validate recipient
+    if not is_valid_address(tx.to_address):
+        return False
+    
+    return True
+```
+
+### 3. Rate Limiting
+- Limit transactions per agent per hour
+- Implement cooldown periods for large trades
+- Monitor for suspicious activity patterns
+
+## Monitoring & Analytics
+
+### Transaction Monitoring
 
 ```python
-import hashlib
-from eth_account.messages import encode_defunct
-
-class TransactionSigner:
-    def sign_trade(self, trade: Trade, wallet: ParcelWallet) -> str:
-        trade_hash = hashlib.sha256(
-            json.dumps(trade.to_dict(), sort_keys=True).encode()
-        ).hexdigest()
-        
-        message = encode_defunct(text=trade_hash)
-        signed = wallet.wallet.sign_message(message)
-        return signed.signature.hex()
-        
-    def verify_signature(self, trade: Trade, signature: str, address: str) -> bool:
-        trade_hash = hashlib.sha256(
-            json.dumps(trade.to_dict(), sort_keys=True).encode()
-        ).hexdigest()
-        
-        message = encode_defunct(text=trade_hash)
-        recovered = Account.recover_message(message, signature=signature)
-        return recovered.lower() == address.lower()
+class TransactionMonitor:
+    def __init__(self):
+        self.metrics = MetricsCollector()
+    
+    def log_transaction(self, tx: Transaction):
+        self.metrics.record({
+            "type": "transaction",
+            "from": tx.from_address,
+            "to": tx.to_address,
+            "amount": tx.amount,
+            "token": tx.token,
+            "status": tx.status,
+            "timestamp": time.time()
+        })
+    
+    def get_agent_trading_volume(self, parcel_id: str, period: str = "24h"):
+        return self.metrics.query({
+            "parcel_id": parcel_id,
+            "timeframe": period
+        })
 ```
 
-## 🧪 Testing Trades
+## Testing
 
 ```bash
-# Run trading tests
-pytest tests/test_trading.py -v
+# Test wallet creation
+pytest tests/trading/test_wallet.py
 
-# Test with testnet
-export X402_NETWORK=goerli
-pytest tests/integration/test_trades.py
+# Test smart contracts
+npx hardhat test
 
-# Load test
-locust -f tests/load/trade_load_test.py
+# Test trading workflows
+pytest tests/trading/test_trading_agent.py
+
+# Integration tests
+pytest tests/integration/test_x402_integration.py
 ```
 
-## 📚 Next Steps
+## Deployment
 
-- [[MCP Integration]] - Route.X plugin system
-- [[API Reference]] - Complete API docs
-- [[Agent System]] - Back to agent architecture
+### Smart Contract Deployment
+
+```bash
+# Deploy to testnet
+npx hardhat run scripts/deploy_contracts.js --network goerli
+
+# Verify contracts
+npx hardhat verify --network goerli CONTRACT_ADDRESS
+
+# Deploy to mainnet
+npx hardhat run scripts/deploy_contracts.js --network mainnet
+```
+
+## See Also
+
+- [[Agent-System]]
+- [[MCP-Integration]]
+- [[API-Reference]]
