@@ -2,7 +2,7 @@
 ![Sapient OS](https://github.com/user-attachments/assets/5bdb4365-9537-4b68-b129-13abe12488a2)
 
 
-Web4AGI - Intelligent Parcel Management System
+Sapient OS - Intelligent Web4 Management System
 
 ## 🌐 Overview
 
