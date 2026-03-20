@@ -1,8 +1,11 @@
-# Web4AGI - Intelligent Parcel Management System
+
+[Sapient X](https://github.com/user-attachments/assets/1914f79c-a4cb-4028-a0d9-248f19368144)
+
+ Web4AGI - Intelligent Parcel Management System
 
 ## 🌐 Overview
 
-Web4AGI is a comprehensive AI-powered virtual layer for autonomous agent-based parcel management, trading, and optimization. The system integrates advanced AI models, blockchain protocols, and Model Context Protocol (MCP) to enable intelligent autonomous operations across spatial parcels.
+Sapient OS  is a comprehensive AI-powered virtual layer for autonomous agent-based parcel management, trading, and optimization. The system integrates advanced AI models, blockchain protocols, and Model Context Protocol (MCP) to enable intelligent autonomous operations across spatial parcels.
 
 ## 🎯 Core Features
 
