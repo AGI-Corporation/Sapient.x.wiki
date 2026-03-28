@@ -1,4 +1,4 @@
-## 🌐 Web4AGI Wiki
+## 🌐 Sapient OS ~AGI Corp  Wiki
 
 ---
 
